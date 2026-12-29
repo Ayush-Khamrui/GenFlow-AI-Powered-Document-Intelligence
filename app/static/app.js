@@ -15,7 +15,7 @@ async function api(path, method = "GET", body, type = "application/json") {
   return data;
 }
 async function run(task) {
-  const controls = document.querySelectorAll("button,input");
+  const controls = document.querySelectorAll("button,input,select");
   controls.forEach(c => c.disabled = true);
   el("notice").textContent = "Working…";
   try {
@@ -85,16 +85,59 @@ el("ask").onsubmit = event => {
   results.replaceChildren();
   run(async () => {
     const data = await api("ask","POST",JSON.stringify({question:el("question").value,mode:el("strategy").value}));
-    add(results,"small",data.trace.join(" → "));
-    if (data.citation) add(results,"small","Exact quote · Source " + data.citation);
-    add(results,"h2",data.answer);
+    const labels = {keyword:"Keyword matches", hybrid:"Hybrid search", graph:"Graph connections", agent:"Agent investigation"};
+    add(results,"div",labels[data.strategy]).className="eyebrow";
+    const count = channel => data.sources.filter(h => h.matched_by.includes(channel)).length;
+    const links = data.sources.filter(h => h.path);
+    if (data.strategy !== "keyword") {
+      const vector = data.trace.includes("vectors_unavailable") ? "vectors unavailable" :
+        data.trace.includes("vectors_disabled") ? "vectors disabled" : count("vector")+" vector matches";
+      add(results,"small",count("keyword")+" keyword matches · "+vector+" among displayed sources");
+    }
+    if (data.strategy === "agent") {
+      const action = data.trace.find(s => s.startsWith("agent:"));
+      const actions = {"agent:finish":"Kept the initial search results.",
+        "agent:graph":"Followed links between excerpts.",
+        "agent:refine":data.follow_up ? "Searched again for “"+data.follow_up+"”." : "Kept the initial query."};
+      add(results,"p",actions[action] || "Planner unavailable. Used the initial search results.");
+    }
+    if (data.trace.includes("graph")) {
+      const panel=add(results,"div","");
+      panel.className="card";
+      add(panel,"strong",links.length ? "How the excerpts connect" : "No additional linked excerpts found");
+      for (const h of links) {
+        const parent=data.sources.find(x => x.id===h.path.from_message);
+        const via=h.path.via.replace(/^section:/,"").replace(/^topic:/,"#").replace(/^person:/,"");
+        add(panel,"small","Excerpt "+parent.id+" → "+via+" → Excerpt "+h.id);
+        add(panel,"div",h.body.split("\n")[0].slice(0,110));
+      }
+    }
+    const evidence = data.evidence || (data.citation ? [data] : []);
+    if (!evidence.length) add(results,"h2",data.answer);
+    for (const item of evidence) {
+      add(results,"small","Exact quote · Source "+item.citation+" · "+data.sources[item.citation-1].stamp);
+      add(results,"h2",item.answer);
+    }
     data.sources.forEach((msg,i) => {
       const card = add(results,"article","");
-      if (data.citation === i+1) card.className = "selected";
+      if (evidence.some(e => e.citation===i+1)) card.className = "selected";
       add(card,"strong", (i+1)+" · "+msg.sender);
       add(card,"small",msg.stamp+" · Excerpt "+msg.id);
-      add(card,"p",msg.body);
-      add(card,"small",msg.path ? "Linked by "+msg.path.via+" from excerpt "+msg.path.from_message : msg.matched_by.join(" + "));
+      const body=add(card,"p","");
+      if(data.terms) {
+        for(const part of msg.body.split(/([\p{L}\p{N}]+)/u)) {
+          if(data.terms.includes(part.toLowerCase())) add(body,"mark",part);
+          else body.append(part);
+        }
+      } else body.textContent=msg.body;
+      const ranks=Object.entries(msg.ranks).map(([name,rank])=>name+" rank "+rank);
+      if(msg.path) ranks.push("Linked from excerpt "+msg.path.from_message);
+      add(card,"small",ranks.join(" · "));
     });
   });
 };
+el("strategy").onchange = () => {
+  if (el("results").childElementCount && el("question").value.trim()) el("ask").requestSubmit();
+  else el("results").replaceChildren();
+};
+el("question").oninput = () => el("results").replaceChildren();

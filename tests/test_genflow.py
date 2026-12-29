@@ -154,7 +154,7 @@ def test_followup_and_abstain(monkeypatch):
 
     def retrieve(store, q, *args):
         steps.append(q)
-        return [{"body": "review Friday", "sender": "A"}], ["keyword"]
+        return [{"id": 1, "body": "review Friday", "sender": "A"}], ["keyword"]
 
     monkeypatch.setattr(answer, "retrieve", retrieve)
     monkeypatch.setattr(
@@ -162,6 +162,11 @@ def test_followup_and_abstain(monkeypatch):
     )
     monkeypatch.setattr(
         answer, "answer", lambda *a: {"mode": "verified_quote", "citation": 1}
+    )
+    monkeypatch.setattr(
+        answer,
+        "agent_evidence",
+        lambda *a: [{"citation": 1, "answer": "review Friday"}],
     )
     result = answer.investigate(None, "review password", "agent", "test", "", "")
     assert steps == ["review password", "review"] and result["mode"] == "abstain"
@@ -296,3 +301,35 @@ def test_scanned_pdf():
     if not shutil.which("tesseract"):
         pytest.skip("Tesseract unavailable")
     assert "budget meeting" in read_document(scanned_page(), "PDF")[0][2]
+
+
+def test_keyword_no_model(client, monkeypatch):
+    upload(client)
+    monkeypatch.setattr(
+        answer, "answer", lambda *args: pytest.fail("Unexpected generation")
+    )
+    result = client.post(
+        "/api/ask", json={"question": "budget", "mode": "keyword"}
+    ).json()
+    assert result["strategy"] == "keyword"
+    assert result["mode"] == "keyword_matches"
+    assert result["sources"][0]["ranks"] == {"keyword": 1}
+
+
+def test_agent_evidence_validates_picks(monkeypatch):
+    def fake(*a, **kw):
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://test"),
+            json={"message": {"content": '{"picks":[1,2,999]}'}},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake)
+    sources = [
+        {"sender": "PDF", "body": "1.6 Project status\n\nDesign approved."},
+        {"body": "Launch Friday."},
+    ]
+    assert answer.agent_evidence("status", sources, "test", "http://test") == [
+        {"citation": 1, "answer": "Design approved."},
+        {"citation": 2, "answer": "Launch Friday."},
+    ]

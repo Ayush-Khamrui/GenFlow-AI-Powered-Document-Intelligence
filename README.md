@@ -63,7 +63,9 @@ flowchart LR
 | Graph | Expand the top three seeds through shared sections, authors, @mentions and #topics. Return explicit two-hop paths. | This small graph captures explicit links. Shared names can conflate people and shared tags do not prove agreement. |
 | Agent | Inspect initial evidence and choose finish, graph or a rewritten search. | One follow-up maximum. The planner cannot execute shell commands, write records or choose endpoints. |
 
-The model selects a source and a literal substring. The service checks both before returning a quote. A conservative term check can reject valid paraphrases. A verified quote proves provenance only. Read the sources to judge relevance. With missing models the service can still return matching excerpts. The trace records retrieval steps and vector outages.
+Changing the mode after a search reruns the current question. Keyword mode returns ranked passages with literal highlights and skips the model. Hybrid shows individual keyword and vector ranks. Graph shows the paths to linked excerpts. Agent reports its action and can return up to three cited sentences. A shared top result can be correct across modes.
+
+For hybrid and graph answers the model selects a source and a literal substring. The service checks both before returning a quote. A conservative term check can reject valid paraphrases. A verified quote proves provenance only. Read the sources to judge relevance. With missing models the service can still return matching excerpts. The trace records retrieval steps and vector outages.
 
 ## Evaluation
 

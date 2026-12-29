@@ -96,6 +96,8 @@ def retrieve(store, question, mode, model, url):
                 )
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
                 trace.append("vectors_unavailable")
+        elif mode != "keyword":
+            trace.append("vectors_disabled")
         scores = defaultdict(float)
         for ids in ranks.values():
             for i, mid in enumerate(ids, 1):
@@ -110,6 +112,9 @@ def retrieve(store, question, mode, model, url):
         for mid in ordered[:6]:
             hit = store.excerpt(db, mid, question)
             hit["matched_by"] = [name for name, ids in ranks.items() if mid in ids]
+            hit["ranks"] = {
+                name: ids.index(mid) + 1 for name, ids in ranks.items() if mid in ids
+            }
             if mid in paths:
                 hit["path"] = paths[mid]
                 hit["matched_by"].append("graph")
