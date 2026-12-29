@@ -126,8 +126,10 @@ class Store:
                     "INSERT OR IGNORE INTO edges VALUES (?,?)",
                     (
                         (i, node)
-                        for i, (_, author, body) in enumerate(rows, 1)
-                        for node in entities(author, body)
+                        for i, (location, author, body) in enumerate(rows, 1)
+                        for node in entities(
+                            author, body, location if name in ("PDF", "DOCX") else None
+                        )
                     ),
                 )
                 db.executemany(

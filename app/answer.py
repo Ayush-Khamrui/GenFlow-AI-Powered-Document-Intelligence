@@ -20,7 +20,7 @@ def answer(question, hits, model, url):
     if not hits:
         return {
             "mode": "no_match",
-            "answer": "No matching messages. Try a name or keyword from the chat.",
+            "answer": "No matching passages. Try a keyword from the source.",
             "sources": [],
         }
     if model:
@@ -63,7 +63,7 @@ def answer(question, hits, model, url):
             if pick.source == 0:
                 return {
                     "mode": "abstain",
-                    "answer": "I couldn’t confirm an answer in the matching messages.",
+                    "answer": "I couldn’t confirm an answer in the matching passages.",
                     "sources": hits,
                 }
             quote = pick.quote.strip()
@@ -82,7 +82,7 @@ def answer(question, hits, model, url):
             pass
     return {
         "mode": "search_only",
-        "answer": "Matching messages found. Review the excerpts below.",
+        "answer": "Matching passages found. Review the excerpts below.",
         "sources": hits,
     }
 

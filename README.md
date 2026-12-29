@@ -1,8 +1,8 @@
-# GenFlow · Search a WhatsApp conversation with evidence
+# GenFlow · Search PDFs, Word documents and WhatsApp chats
 
 [![Checks](https://github.com/Ayush-Khamrui/GenFlow-AI-Powered-Document-Intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/Ayush-Khamrui/GenFlow-AI-Powered-Document-Intelligence/actions/workflows/ci.yml)
 
-Find the message that settled a decision. Import a text export, ask a question, and check the exact wording, author and timestamp. GenFlow runs on one host with SQLite and optional local models. No cloud key is required.
+Ask a question and trace the exact wording to a page, paragraph, table row or timestamped message. GenFlow runs on one host with SQLite and optional local models. No cloud key is required.
 
 [Quick start](#quick-start) · [Retrieval design](#retrieval-design) · [Evaluation](#evaluation) · [API and MCP](#api-and-mcp) · [Deployment](docs/operations.md)
 
@@ -27,7 +27,15 @@ ollama pull qwen2.5:1.5b
 GENFLOW_EMBED=all-minilm GENFLOW_MODEL=qwen2.5:1.5b uv run python -m app.main
 ```
 
-Reimport after enabling or changing the embedding model. Export a WhatsApp conversation **without media**, extract the UTF-8 text file, and choose **Import text file**. Each key holds one conversation. Import replaces it. Use only data you have permission to process. Locking clears the browser session. Deleting clears active records, without guaranteeing forensic erasure.
+Reimport after enabling or changing the embedding model. Choose **Import file** to index one source per workspace, up to 5 MiB. A successful import replaces the previous source. Failed parsing preserves it.
+
+| File | Searchable content | Citation |
+| --- | --- | --- |
+| PDF | Text layer of unlocked PDFs up to 500 pages. Apply OCR to scanned pages first. | Physical page number starting at 1 |
+| DOCX | Main body paragraphs and top-level tables. Headers, footers and images are excluded. | Paragraph number or table and row |
+| WhatsApp TXT | UTF-8 export without media | Author, date and time |
+
+Document passages use normalized whitespace and overlap within each section. The service caps extracted text at two million characters and 25,000 passages. It stores extracted text and indexes locally and discards the original upload. Use only data you have permission to process. Locking clears the browser session. Deleting clears active records, without guaranteeing forensic erasure.
 
 ## Retrieval design
 
@@ -50,7 +58,7 @@ flowchart LR
 | --- | --- | --- |
 | Keyword | FTS5 ranks up to 12 hits with BM25 and English stemming. | Fast for names and exact terms. Other languages may need different tokenization. |
 | Hybrid | Combine keyword ranks with up to 12 normalized vector hits using reciprocal rank fusion with constant 60. | A cosine cutoff of 0.38 is a starting point for MiniLM. Exact scans scale linearly. |
-| Graph | Expand the top three seeds through author, @mention and #topic nodes. Return explicit two-hop paths. | This small graph captures explicit links. Shared names can conflate people and shared tags do not prove agreement. |
+| Graph | Expand the top three seeds through shared sections, authors, @mentions and #topics. Return explicit two-hop paths. | This small graph captures explicit links. Shared names can conflate people and shared tags do not prove agreement. |
 | Agent | Inspect initial evidence and choose finish, graph or a rewritten search. | One follow-up maximum. The planner cannot execute shell commands, write records or choose endpoints. |
 
 The model selects a source and a literal substring. The service checks both before returning a quote. A conservative term check can reject valid paraphrases. A verified quote proves provenance only. Read the sources to judge relevance. With missing models the service can still return matching excerpts. The trace records retrieval steps and vector outages.
@@ -81,8 +89,8 @@ curl -fsS http://127.0.0.1:8765/api/ask \
 | Endpoint | Contract |
 | --- | --- |
 | GET /api/chat | Count and configured models |
-| POST /api/chat | Raw text/plain UTF-8, up to 5 MiB and 25,000 parsed messages. Compare vectors with total to detect fallback. |
-| DELETE /api/chat | Clear messages, edges and vectors |
+| POST /api/chat | Raw body with Content-Type `text/plain`, `application/pdf` or `application/vnd.openxmlformats-officedocument.wordprocessingml.document`. Compare vectors with total to detect fallback. |
+| DELETE /api/chat | Clear passages, edges and vectors |
 | POST /api/search | JSON question and optional mode, returns excerpts without a chat model call |
 | POST /api/ask | Same body, plus quote selection when configured. Use the mode field to distinguish abstention, no match, search only and verified quotes. |
 

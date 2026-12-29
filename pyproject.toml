@@ -8,10 +8,18 @@ dependencies = [
     "httpx>=0.28,<1",
     "mcp>=1.12,<2",
     "numpy>=2.1",
+    "pypdf>=7.4.2",
+    "defusedxml>=0.7.1",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff", "pip-audit"]
+dev = [
+    "pytest>=8",
+    "ruff",
+    "pip-audit",
+    "python-docx>=1.2.0",
+    "reportlab>=5.2.0",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

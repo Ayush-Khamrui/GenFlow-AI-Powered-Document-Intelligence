@@ -172,3 +172,77 @@ def test_missing_key(tmp_path, monkeypatch):
     monkeypatch.delenv("GENFLOW_KEYS", raising=False)
     with pytest.raises(RuntimeError):
         main.create_app()
+
+
+def make_document(kind):
+    from io import BytesIO
+
+    from docx import Document
+    from reportlab.pdfgen.canvas import Canvas
+
+    data = BytesIO()
+    if kind == "PDF":
+        pdf = Canvas(data)
+        pdf.drawString(40, 700, "Project overview")
+        pdf.showPage()
+        pdf.drawString(40, 700, "The password rotation deadline is Friday.")
+        pdf.save()
+    else:
+        doc = Document()
+        doc.add_paragraph("Project overview")
+        doc.add_paragraph("The password rotation deadline is Friday.")
+        table = doc.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "Owner"
+        table.cell(0, 1).text = "Mira"
+        doc.save(data)
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("kind,location", [("PDF", "Page 2"), ("DOCX", "Paragraph 2")])
+def test_document(client, kind, location):
+    mime = main.PDF if kind == "PDF" else main.DOCX
+    r = client.post(
+        "/api/chat", headers={"Content-Type": mime}, content=make_document(kind)
+    )
+    assert r.status_code == 200, r.text
+    assert client.get("/api/chat").json()["name"] == kind
+    for mode in ["keyword", "graph", "hybrid", "agent"]:
+        hits = client.post(
+            "/api/ask", json={"question": "deadline", "mode": mode}
+        ).json()["sources"]
+        assert len(hits) == 1 and hits[0]["stamp"] == location
+        assert "Friday" in hits[0]["body"]
+    if kind == "DOCX":
+        row = client.post("/api/search", json={"question": "Mira"}).json()["sources"][0]
+        assert row["stamp"] == "Table 1, row 1" and "Owner | Mira" in row["body"]
+
+
+@pytest.mark.parametrize("mime", [main.PDF, main.DOCX])
+def test_invalid_document(client, mime):
+    upload(client)
+    assert (
+        client.post(
+            "/api/chat", headers={"Content-Type": mime}, content=b"invalid"
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/chat").json()["total"] == 3
+
+
+@pytest.mark.parametrize("encrypted", [True, False])
+def test_unreadable_pdf(client, encrypted):
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    pdf = PdfWriter()
+    pdf.add_blank_page(width=100, height=200)
+    if encrypted:
+        pdf.encrypt("test")
+    out = BytesIO()
+    pdf.write(out)
+    r = client.post(
+        "/api/chat", headers={"Content-Type": main.PDF}, content=out.getvalue()
+    )
+    assert r.status_code == 422
+    assert ("unlocked" if encrypted else "OCR") in r.json()["detail"]

@@ -9,8 +9,11 @@ import httpx
 import numpy as np
 
 
-def entities(author, body):
-    yield "person:" + author.casefold()
+def entities(author, body, location=None):
+    if location:
+        yield "section:" + location.split(",")[0]
+    else:
+        yield "person:" + author.casefold()
     for tag in sorted(set(re.findall(r"(?<!\w)[#@][\w-]{2,50}", body)))[:12]:
         yield ("person:" if tag.startswith("@") else "topic:") + tag[1:].casefold()
 

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.answer import investigate
+from app.documents import DOCX, PDF, read_document
 from app.retrieval import embed
 from app.store import Store, parse
 
@@ -49,6 +50,7 @@ def create_app():
     }
     model = os.getenv("GENFLOW_MODEL", "")
     embedding = os.getenv("GENFLOW_EMBED", "")
+    parsing = asyncio.Semaphore(2)
     locks = {store: asyncio.Lock() for store in stores.values()}
     url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
     app = FastAPI(
@@ -141,11 +143,17 @@ def create_app():
 
     @app.post("/api/chat")
     async def upload(request: Request):
-        if request.headers.get("content-type", "").split(";")[0] != "text/plain":
-            raise HTTPException(415, "Send a UTF-8 text export.")
+        mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        kind = {"text/plain": "WhatsApp export", PDF: "PDF", DOCX: "DOCX"}.get(mime)
+        if not kind:
+            raise HTTPException(415, "Choose a WhatsApp TXT, PDF or DOCX file.")
         raw = await request.body()
         try:
-            rows = await run_in_threadpool(parse, raw.decode("utf-8-sig"))
+            if mime == "text/plain":
+                rows = await run_in_threadpool(parse, raw.decode("utf-8-sig"))
+            else:
+                async with parsing:
+                    rows = await run_in_threadpool(read_document, raw, kind)
         except UnicodeDecodeError:
             raise HTTPException(422, "Expected UTF-8 text.") from None
         except ValueError as e:
@@ -162,10 +170,8 @@ def create_app():
                     )
                 except (httpx.HTTPError, ValueError, KeyError, TypeError):
                     log.warning("embedding_unavailable")
-            await run_in_threadpool(
-                store.replace, "WhatsApp export", rows, vectors, embedding
-            )
-            return {"total": len(rows), "vectors": len(vectors)}
+            await run_in_threadpool(store.replace, kind, rows, vectors, embedding)
+            return {"name": kind, "total": len(rows), "vectors": len(vectors)}
 
     @app.delete("/api/chat")
     async def clear(request: Request):
