@@ -246,3 +246,53 @@ def test_unreadable_pdf(client, encrypted):
     )
     assert r.status_code == 422
     assert ("unlocked" if encrypted else "OCR") in r.json()["detail"]
+
+
+def test_pdf_layout():
+    import pymupdf
+
+    from app.documents import read_document
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 40), "Introduction")
+    page.insert_text((50, 80), "Agent behaviour", fontname="hebo")
+    page.insert_text(
+        (50, 110),
+        "Real-world agents face uncertain environ-\nments,limited information and time.",
+    )
+    rows = read_document(doc.tobytes(), "PDF")
+    assert len(rows) == 2
+    assert (
+        rows[1][2]
+        == "Agent behaviour\n\nReal-world agents face uncertain environments, limited information and time."
+    )
+
+
+def test_spacing_check():
+    from app.documents import bad_spacing
+
+    assert bad_spacing("Manydifferentwordswereruntogetherwithoutspaces")
+    assert not bad_spacing("Many different words were run together without spaces")
+
+
+def scanned_page():
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=480, height=140)
+    page.insert_text((25, 75), "The budget meeting is on Friday.", fontsize=22)
+    image = page.get_pixmap(matrix=pymupdf.Matrix(3, 3)).tobytes()
+    scan = pymupdf.open()
+    scan.new_page(width=480, height=140).insert_image(page.rect, stream=image)
+    return scan.tobytes()
+
+
+def test_scanned_pdf():
+    import shutil
+
+    from app.documents import read_document
+
+    if not shutil.which("tesseract"):
+        pytest.skip("Tesseract unavailable")
+    assert "budget meeting" in read_document(scanned_page(), "PDF")[0][2]

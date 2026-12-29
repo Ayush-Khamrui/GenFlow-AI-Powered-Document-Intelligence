@@ -8,7 +8,7 @@ const sample = `[12/03/2026, 09:10:00] Mira: The design review is in Studio B on
 async function api(path, method = "GET", body, type = "application/json") {
   const response = await fetch("/api/" + path, {
     method, body, headers: {Authorization: "Bearer " + token, "Content-Type": type},
-    signal: AbortSignal.timeout(125000)
+    signal: AbortSignal.timeout(200000)
   });
   const data = await response.json();
   if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "Check your input.");

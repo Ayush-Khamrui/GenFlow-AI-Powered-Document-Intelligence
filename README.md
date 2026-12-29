@@ -31,11 +31,13 @@ Reimport after enabling or changing the embedding model. Choose **Import file** 
 
 | File | Searchable content | Citation |
 | --- | --- | --- |
-| PDF | Text layer of unlocked PDFs up to 500 pages. Apply OCR to scanned pages first. | Physical page number starting at 1 |
+| PDF | Layout-aware text extraction for unlocked PDFs up to 500 pages. Local English OCR for scanned pages and suspicious spacing. | Physical page number starting at 1 |
 | DOCX | Main body paragraphs and top-level tables. Headers, footers and images are excluded. | Paragraph number or table and row |
 | WhatsApp TXT | UTF-8 export without media | Author, date and time |
 
-Document passages use normalized whitespace and overlap within each section. The service caps extracted text at two million characters and 25,000 passages. It stores extracted text and indexes locally and discards the original upload. Use only data you have permission to process. Locking clears the browser session. Deleting clears active records, without guaranteeing forensic erasure.
+PDF extraction uses PyMuPDF. It groups text around short bold headings, preserves paragraph breaks and joins lowercase words split by line-end hyphens. Install Tesseract with English language data for local OCR (on macOS, run `brew install tesseract`). The Docker image includes it. Unreadable pages can cause the import to fail. Split long scans into smaller files to stay within the 75-second PDF parsing budget. Check OCR quotes against the original page. Reimport older PDFs to rebuild their indexes.
+
+Long passages overlap within each section. The service caps extracted text at two million characters and 25,000 passages. It stores extracted text and indexes locally and discards the original upload. Use only data you have permission to process. Locking clears the browser session. Deleting clears active records, without guaranteeing forensic erasure.
 
 ## Retrieval design
 

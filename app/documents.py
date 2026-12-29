@@ -2,8 +2,11 @@
 
 import io
 import json
+import re
+import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -15,18 +18,113 @@ class InvalidDocument(ValueError):
     pass
 
 
+def normalize(text):
+    text = unicodedata.normalize("NFC", text.replace("\x00", " ").replace("\u00ad", ""))
+    text = re.sub(r"(?<=[a-z])-\s*\n\s*(?=[a-z])", "", text)
+    text = re.sub(r"(?<=[A-Za-z])([,;])(?=[A-Za-z])", r"\1 ", text)
+    return " ".join(text.split())
+
+
+def bad_spacing(text):
+    words = re.findall(r"[A-Za-z]+", text)
+    long = [word for word in words if len(word) >= 24]
+    return any(len(word) >= 36 for word in long) or len(long) >= 2
+
+
+def layout(page):
+    import pymupdf as pdf
+
+    flags = (
+        pdf.TEXTFLAGS_DICT & ~pdf.TEXT_PRESERVE_IMAGES & ~pdf.TEXT_PRESERVE_LIGATURES
+    )
+    for block in page.get_text("dict", flags=flags, sort=True)["blocks"]:
+        lines = block.get("lines", [])
+        if not lines:
+            continue
+        text = normalize(
+            "\n".join("".join(s["text"] for s in line["spans"]) for line in lines)
+        )
+        if text:
+            heading = (
+                len(text) < 140
+                and len(lines) == 1
+                and bool(lines[0]["spans"][0]["flags"] & pdf.TEXT_FONT_BOLD)
+            )
+            yield heading, text
+
+
+def ocr(page):
+    import pymupdf as pdf
+
+    scale = min(3, 3000 / max(page.rect.width, page.rect.height, 1))
+    image = page.get_pixmap(
+        matrix=pdf.Matrix(scale, scale), colorspace=pdf.csGRAY, alpha=False
+    )
+    if min(image.samples, default=255) > 245:
+        return []
+    binary = shutil.which(
+        "tesseract", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    )
+    if not binary:
+        raise InvalidDocument("OCR requires Tesseract with English language data.")
+    try:
+        result = subprocess.run(
+            [binary, "stdin", "stdout", "-l", "eng"],
+            input=image.tobytes("png"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={"OMP_THREAD_LIMIT": "1"},
+            timeout=12,
+            check=True,
+        )
+    except subprocess.SubprocessError:
+        raise InvalidDocument(
+            f"OCR failed on page {page.number + 1}. Check Tesseract or upload a searchable PDF."
+        ) from None
+    return [
+        (False, normalize(part))
+        for part in re.split(r"\n\s*\n", result.stdout.decode())
+        if part.strip()
+    ]
+
+
 def pdf_sections(raw):
-    from pypdf import PdfReader
+    import pymupdf as pdf
 
     if not raw.startswith(b"%PDF-"):
         raise InvalidDocument("Choose a valid PDF.")
-    reader = PdfReader(io.BytesIO(raw))
-    if reader.is_encrypted:
-        raise InvalidDocument("Provide an unlocked PDF.")
-    if len(reader.pages) > 500:
-        raise InvalidDocument("Split the PDF into files of at most 500 pages.")
-    for i, page in enumerate(reader.pages, 1):
-        yield f"Page {i}", page.extract_text()
+    with pdf.open(stream=raw, filetype="pdf") as reader:
+        if reader.needs_pass:
+            raise InvalidDocument("Provide an unlocked PDF.")
+        if len(reader) > 500:
+            raise InvalidDocument("Split the PDF into files of at most 500 pages.")
+        for i, page in enumerate(reader, 1):
+            blocks = list(layout(page))
+            text = " ".join(t for _, t in blocks)
+            suspicious = bad_spacing(text) or "\ufffd" in text
+            if suspicious or not text or (len(text) < 35 and page.get_images()):
+                alternate = ocr(page)
+                recovered = " ".join(t for _, t in alternate)
+                if (
+                    recovered
+                    and not bad_spacing(recovered)
+                    and len(recovered) >= len(text) * 0.6
+                ):
+                    blocks = alternate
+                elif suspicious or (not text and page.get_images()):
+                    raise InvalidDocument(
+                        f"Page {i} has unreadable text after OCR. Check the original PDF."
+                    )
+            group = []
+            for heading, part in blocks:
+                if group and (
+                    heading or sum(map(len, group)) + len(group) + len(part) > 680
+                ):
+                    yield f"Page {i}", "\n\n".join(group)
+                    group = []
+                group.append(part)
+            if group:
+                yield f"Page {i}", "\n\n".join(group)
 
 
 def word_sections(raw):
@@ -76,7 +174,8 @@ def extract(raw, kind):
     size = 0
     sections = pdf_sections if kind == "PDF" else word_sections
     for label, text in sections(raw):
-        text = " ".join(text.replace("\x00", " ").split())
+        if kind != "PDF":
+            text = " ".join(text.replace("\x00", " ").split())
         size += len(text)
         if size > 2_000_000:
             raise InvalidDocument("Split the document into smaller files.")
@@ -92,7 +191,8 @@ def extract(raw, kind):
                 raise InvalidDocument("Too many passages. Split the document.")
             if end == len(text):
                 break
-            start = end - 80
+            boundary = text.find(" ", end - 80, end)
+            start = boundary + 1 if boundary >= 0 else end - 80
     if not rows:
         raise InvalidDocument("No searchable text found. For scans, run OCR first.")
     return rows
@@ -106,7 +206,7 @@ def read_document(raw, kind):
             input=raw,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=20,
+            timeout=75 if kind == "PDF" else 20,
             check=True,
         )
         data = json.loads(result.stdout)
