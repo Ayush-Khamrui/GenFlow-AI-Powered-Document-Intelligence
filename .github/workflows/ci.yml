@@ -1,0 +1,24 @@
+name: GenFlow checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.13'
+      - run: uv sync --locked
+      - run: uv run --frozen ruff check app tests
+      - run: uv run --frozen ruff format --check app tests
+      - run: uv run --frozen pytest -q
+      - run: node --check app/static/app.js
+      - run: uv export --frozen --no-dev --no-emit-project --no-header | diff - <(grep -v '^#' requirements.txt)
+      - run: uv run --frozen pip-audit --disable-pip --no-deps -r requirements.txt
+      - run: docker build -t genflow:ci .
+      - run: bash tests/container.sh genflow:ci

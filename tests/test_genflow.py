@@ -1,0 +1,174 @@
+import httpx
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app import answer, main, retrieval
+from app.store import parse
+
+CHAT = """[03/12/26, 11:12:00 AM] Mira: The review is Friday. #Atlas
+Bring notes
+12/03/2026, 11:20 - Jay: The budget is 8200. #Atlas
+12/03/2026, 11:21 - Mira: Lunch at noon"""
+AUTH = {"Authorization": "Bearer " + "a" * 40}
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("GENFLOW_DATA", str(tmp_path))
+    monkeypatch.setenv("GENFLOW_KEYS", "a" * 40 + "," + "b" * 40)
+    monkeypatch.setenv("GENFLOW_MODEL", "")
+    monkeypatch.setenv("GENFLOW_EMBED", "")
+    with TestClient(main.create_app(), headers=AUTH) as c:
+        yield c
+
+
+def upload(c, text=CHAT):
+    return c.post("/api/chat", headers={"Content-Type": "text/plain"}, content=text)
+
+
+def test_parser():
+    rows = parse("\ufeff" + CHAT)
+    assert len(rows) == 3 and rows[0][2].endswith("\nBring notes")
+    assert rows[1][1] == "Jay"
+
+
+def test_require_auth(client):
+    assert (
+        client.get("/api/chat", headers={"Authorization": "Bearer bad"}).status_code
+        == 401
+    )
+    assert client.get("/readyz").status_code == 200
+    assert "frame-ancestors" in client.get("/").headers["content-security-policy"]
+
+
+def test_isolation(client):
+    upload(client)
+    assert (
+        client.get("/api/chat", headers={"Authorization": "Bearer " + "b" * 40}).json()[
+            "total"
+        ]
+        == 0
+    )
+    assert client.get("/api/chat").json()["total"] == 3
+
+
+def test_restart(client):
+    upload(client)
+    with TestClient(main.create_app(), headers=AUTH) as other:
+        assert other.get("/api/chat").json()["total"] == 3
+
+
+@pytest.mark.parametrize(
+    "body,code", [(b"broken", 422), (b"\xff", 422), (b"a" * (main.LIMIT + 1), 413)]
+)
+def test_rejected_import_preserves_data(client, body, code):
+    upload(client)
+    assert upload(client, body).status_code == code
+    assert client.get("/api/chat").json()["total"] == 3
+
+
+def test_replace_delete(client):
+    upload(client)
+    upload(client, "1/2/26, 10:30 - A: Eclipse")
+    assert (
+        client.post("/api/ask", json={"question": "budget"}).json()["mode"]
+        == "no_match"
+    )
+    assert client.delete("/api/chat").json()["total"] == 0
+    assert (
+        client.post("/api/search", json={"question": "Eclipse"}).json()["sources"] == []
+    )
+
+
+def test_graph(client):
+    upload(client)
+    hits = client.post(
+        "/api/search", json={"question": "review", "mode": "graph"}
+    ).json()["sources"]
+    assert hits[0]["id"] == 1
+    assert hits[1]["path"] == {"from_message": 1, "via": "topic:atlas"}
+    assert hits[2]["path"]["via"] == "person:mira"
+
+
+def test_vector_only_hit(client, monkeypatch):
+    def fake(texts, *args):
+        return [
+            np.array([1, 0] if ("budget" in s or "cost" in s) else [0, 1], dtype="<f4")
+            for s in texts
+        ]
+
+    monkeypatch.setenv("GENFLOW_EMBED", "test")
+    monkeypatch.setattr(main, "embed", fake)
+    monkeypatch.setattr(retrieval, "embed", fake)
+    with TestClient(main.create_app(), headers=AUTH) as c:
+        assert upload(c).json()["vectors"] == 3
+        assert c.post("/api/search", json={"question": "cost"}).json()["sources"][0][
+            "matched_by"
+        ] == ["vector"]
+        assert c.post("/api/search", json={"question": "budget"}).json()["sources"][0][
+            "matched_by"
+        ] == ["keyword", "vector"]
+
+
+def test_rate_limit(client):
+    for _ in range(60):
+        assert client.get("/api/chat").status_code == 200
+    assert client.get("/api/chat").status_code == 429
+
+
+@pytest.mark.parametrize("question", ["", " ", "a" * 501])
+def test_question_bounds(client, question):
+    assert client.post("/api/ask", json={"question": question}).status_code == 422
+
+
+def test_quote_validation(monkeypatch):
+    hits = [{"body": "Friday"}]
+
+    def fake(*args, **kwargs):
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://test"),
+            json={"message": {"content": '{"source":1,"quote":"Tuesday"}'}},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake)
+    assert answer.answer("when", hits, "test", "http://test")["mode"] == "search_only"
+
+
+def test_outage(monkeypatch):
+    def offline(*args, **kwargs):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(httpx.Client, "post", offline)
+    assert (
+        answer.answer(
+            "where", [{"body": "here", "sender": "a"}], "test", "http://test"
+        )["mode"]
+        == "search_only"
+    )
+
+
+def test_followup_and_abstain(monkeypatch):
+    steps = []
+
+    def retrieve(store, q, *args):
+        steps.append(q)
+        return [{"body": "review Friday", "sender": "A"}], ["keyword"]
+
+    monkeypatch.setattr(answer, "retrieve", retrieve)
+    monkeypatch.setattr(
+        answer, "plan", lambda *a: answer.Plan(action="refine", query="review")
+    )
+    monkeypatch.setattr(
+        answer, "answer", lambda *a: {"mode": "verified_quote", "citation": 1}
+    )
+    result = answer.investigate(None, "review password", "agent", "test", "", "")
+    assert steps == ["review password", "review"] and result["mode"] == "abstain"
+
+
+def test_missing_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("GENFLOW_DATA", str(tmp_path))
+    monkeypatch.delenv("GENFLOW_KEYS", raising=False)
+    with pytest.raises(RuntimeError):
+        main.create_app()

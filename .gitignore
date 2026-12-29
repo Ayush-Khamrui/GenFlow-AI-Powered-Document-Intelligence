@@ -53,3 +53,6 @@ docker-compose.yml
 #file to ignore
 /data/chat
 /data/embeddings
+/data/
+.pytest_cache/
+.ruff_cache/

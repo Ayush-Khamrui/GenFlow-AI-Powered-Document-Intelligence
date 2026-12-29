@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GenFlow · Chat search</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body>
+<header><strong><span class="mark">≋</span> GenFlow</strong><button id="lock" hidden>Lock workspace</button></header>
+<main>
+<section id="login">
+<div class="eyebrow">Private chat search</div>
+<h1>Find the original message.</h1><p>Search a WhatsApp export and check each answer against the conversation.</p>
+<form id="unlock"><label for="key">Workspace key</label><div class="row"><input type="password" autocomplete="off" id="key" required placeholder="Paste your key"><button class="primary">Unlock</button></div></form>
+<small>Running locally? Your launcher saves the key in <code>data/.local-key</code>.</small>
+</section>
+<section id="work" hidden>
+<div class="eyebrow" id="mode"></div>
+<h1>Search your conversation</h1>
+<div class="card"><strong id="count"></strong><p id="hint">Export a chat without media, then choose the UTF-8 .txt file. Up to 5 MiB.</p>
+<div class="row"><button id="choose">Import text file</button><button id="demo">Try sample chat</button><button id="clear" hidden>Delete chat</button></div>
+<input type="file" accept=".txt,text/plain" id="file" hidden></div>
+<form id="ask" hidden><label for="question">Question or keywords</label><select id="strategy" aria-label="Retrieval strategy"><option value="hybrid">Hybrid · keywords and vectors</option><option value="graph">Graph · linked people and topics</option><option value="agent">Agent · adaptive search</option><option value="keyword">Keywords only</option></select><div class="row"><input id="question" maxlength="500" required placeholder="Where is the design review?"><button class="primary">Search</button></div></form>
+<div id="results" aria-live="polite"></div>
+</section>
+<p role="status" id="notice"></p>
+</main></body></html>
